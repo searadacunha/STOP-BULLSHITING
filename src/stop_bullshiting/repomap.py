@@ -77,10 +77,21 @@ def ranked_map(root: Path, *, budget: int = 4000, focus: tuple[str, ...] = ()) -
                 personal[label] = 1.0
     rank = _rank(nodes, edges, personal)
 
+    # Reserve enough space for the complete footer before emitting any file
+    # names. Small requested budgets must not return a larger response.
+    if budget <= 0:
+        return ""
+    with_symbols = sum(1 for node in nodes if symbols[node])
+    limit = f"; scan stopped at {MAX_FILES} files" if scanned >= MAX_FILES else ""
+    def footer(count: int) -> str:
+        return f"[SBS map: {count} of {with_symbols} files with symbols{limit}; sbs symbol NAME reads one]"
+    closing = len(footer(with_symbols)) + 1
+    if len(footer(0)) > budget:
+        return ""
+
     output: list[str] = []
     used = 0
     shown = 0
-    closing = 120
     for label in sorted(nodes, key=lambda node: (-rank[node], node)):
         items = symbols[label]
         if not items:
@@ -103,9 +114,8 @@ def ranked_map(root: Path, *, budget: int = 4000, focus: tuple[str, ...] = ()) -
         output.extend(row for _, row in sorted(chosen))
         if len(chosen) < len(items):
             note = f"  ... +{len(items) - len(chosen)} more"
-            output.append(note)
-            used += len(note) + 1
-    with_symbols = sum(1 for node in nodes if symbols[node])
-    limit = f"; scan stopped at {MAX_FILES} files" if scanned >= MAX_FILES else ""
-    output.append(f"[SBS map: {shown} of {with_symbols} files with symbols{limit}; sbs symbol NAME reads one]")
+            if used + len(note) + 1 + closing <= budget:
+                output.append(note)
+                used += len(note) + 1
+    output.append(footer(shown))
     return "\n".join(output)

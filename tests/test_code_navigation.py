@@ -157,6 +157,18 @@ class NavigationTests(unittest.TestCase):
         focused = ranked_map(self.root, budget=4000, focus=("settleInvoice",))
         self.assertEqual(focused.split("\n")[0], "web.ts")
 
+    def test_ranked_map_never_exceeds_tiny_budget_or_truncates_a_source_line(self):
+        (self.root / "many.py").write_text(
+            "".join(f"def symbol_{i}():\\n    return {i}\\n" for i in range(40)).replace("\\n", "\n"))
+        for budget in (0, 1, 12, 50, 80, 100, 120, 140, 200, 250, 350):
+            with self.subTest(budget=budget):
+                result = ranked_map(self.root, budget=budget)
+                self.assertLessEqual(len(result), budget)
+                if result:
+                    self.assertTrue(result.endswith("]"))
+                    self.assertIn("[SBS map:", result)
+        self.assertEqual(ranked_map(self.root, budget=0), "")
+
     def test_ranked_map_of_an_empty_tree(self):
         empty = self.root / "empty"
         empty.mkdir()
