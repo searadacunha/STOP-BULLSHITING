@@ -121,26 +121,29 @@ def save_receipt(text: str, *, source: str, mode: str, visible_chars: int) -> st
 
 def get_receipt(identifier: str) -> str | None:
     with db() as con:
-        row = con.execute("SELECT original FROM receipts WHERE id = ?", (identifier,)).fetchone()
-    if row:
-        count_event("restore", "restore")
-    return zlib.decompress(row[0]).decode("utf-8", "surrogatepass") if row else None
+        row = con.execute("SELECT original, original_chars, sha256 FROM receipts WHERE id = ?",
+                          (identifier,)).fetchone()
+    if row is None:
+        return None
+    text, _ = _receipt_text(*row, max_bytes=None)
+    count_event("restore", "restore")
+    return text
 
 
-def _receipt_text(blob: bytes, max_bytes: int | None) -> tuple[str | None, int]:
-    """Decode one original, stopping once it cannot fit the optional byte budget."""
-    if max_bytes is None:
-        encoded = zlib.decompress(blob)
-    else:
-        decoder = zlib.decompressobj()
-        encoded = decoder.decompress(blob, max_bytes + 1)
-        if len(encoded) > max_bytes:
-            # This original was not searched: do not expand the rest just to
-            # validate it. Accepted originals still require a complete stream.
-            return None, 0
-        if not decoder.eof:
-            raise zlib.error("Incomplete or truncated receipt stream")
-    return encoded.decode("utf-8", "surrogatepass"), len(encoded)
+def _receipt_text(blob: bytes, characters: int, digest: str, *,
+                  max_bytes: int | None) -> tuple[str | None, int]:
+    """Verify one original, stopping once it cannot fit the optional byte budget."""
+    decoder = zlib.decompressobj()
+    encoded = decoder.decompress(blob, 0 if max_bytes is None else max_bytes + 1)
+    if max_bytes is not None and len(encoded) > max_bytes:
+        # This original was not searched. Do not expand the rest just to validate it.
+        return None, 0
+    if not decoder.eof or decoder.unused_data:
+        raise zlib.error("Expected one complete receipt stream")
+    text = encoded.decode("utf-8", "surrogatepass")
+    if len(text) != characters or hashlib.sha256(encoded).hexdigest() != digest:
+        raise ValueError("Receipt integrity check failed")
+    return text, len(encoded)
 
 
 def iter_receipts(limit: int, *, max_bytes: int | None = None):
@@ -169,10 +172,11 @@ def iter_receipts(limit: int, *, max_bytes: int | None = None):
             yield identifier, stamp, source, None
             continue
         with db() as con:
-            row = con.execute("SELECT original FROM receipts WHERE id=?", (identifier,)).fetchone()
+            row = con.execute("SELECT original, original_chars, sha256 FROM receipts WHERE id=?",
+                              (identifier,)).fetchone()
         if row is None:
             continue  # An explicitly configured purge may have removed it.
-        text, size = _receipt_text(row[0], remaining)
+        text, size = _receipt_text(*row, max_bytes=remaining)
         del row
         if remaining is not None:
             remaining -= size
