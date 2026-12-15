@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import sys
+import zlib
 from pathlib import Path
 
 from . import __version__
@@ -158,7 +159,7 @@ def invoke(name: str, args: dict) -> dict:
             entries = note_list(scope, args.get("query", ""))
             return _text("\n".join(f"{key}: {value[:500]}" for key, value, _ in entries))
         return _text(f"Unknown tool {name}", error=True)
-    except (KeyError, TypeError, ValueError, OSError, sqlite3.Error) as exc:
+    except (KeyError, TypeError, ValueError, OSError, sqlite3.Error, zlib.error) as exc:
         return _text(f"{type(exc).__name__}: {exc}", error=True)
 
 

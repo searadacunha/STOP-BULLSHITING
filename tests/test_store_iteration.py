@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import random
 import tempfile
@@ -6,7 +8,9 @@ import unittest
 import zlib
 from unittest.mock import patch
 
-from stop_bullshiting.store import db, iter_receipts, save_receipt
+from stop_bullshiting.cli import main
+from stop_bullshiting.mcp import invoke
+from stop_bullshiting.store import db, get_receipt, iter_receipts, report, save_receipt
 
 
 class StoreIterationTests(unittest.TestCase):
@@ -109,6 +113,43 @@ class StoreIterationTests(unittest.TestCase):
                     conn.execute("UPDATE receipts SET original=? WHERE id=?", (blob, identifier))
                 with self.assertRaises(error):
                     list(iter_receipts(1, max_bytes=100))
+
+    def test_valid_but_swapped_blob_is_never_restored_or_indexed(self):
+        identifier = self.save("real")
+        with db() as conn:
+            conn.execute("UPDATE receipts SET original=? WHERE id=?", (zlib.compress(b"fake"), identifier))
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            get_receipt(identifier)
+        for budget in (None, 4):
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, "integrity"):
+                list(iter_receipts(1, max_bytes=budget))
+        self.assertTrue(invoke("sbs_find", {"query": "fake"})["isError"])
+        self.assertEqual(report()["events"], [])
+
+    def test_bad_character_count_is_rejected(self):
+        identifier = self.save("é")
+        with db() as conn:
+            conn.execute("UPDATE receipts SET original_chars=2 WHERE id=?", (identifier,))
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            get_receipt(identifier)
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            list(iter_receipts(1, max_bytes=2))
+
+    def test_bad_stream_is_a_controlled_error_without_counting_a_restore(self):
+        identifier = self.save("real")
+        for bad_blob in (b"broken", zlib.compress(b"real")[:-1], zlib.compress(b"real") + b"extra"):
+            with self.subTest(blob=bad_blob):
+                with db() as conn:
+                    conn.execute("UPDATE receipts SET original=? WHERE id=?", (bad_blob, identifier))
+                for args in (["show", identifier], ["find", "real"]):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        self.assertEqual(main(args), 2)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertNotIn("Traceback", err.getvalue())
+                self.assertTrue(invoke("sbs_restore", {"receipt": identifier})["isError"])
+                self.assertTrue(invoke("sbs_find", {"query": "real"})["isError"])
+                self.assertEqual(report()["events"], [])
 
     def test_invalid_bounds_are_rejected(self):
         for limit in (-1, True, 1.5, "1"):

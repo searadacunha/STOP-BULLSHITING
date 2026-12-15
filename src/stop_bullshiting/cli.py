@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 from . import __version__
@@ -434,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "doctor":
             _doctor()
         return 0
-    except (OSError, sqlite3.Error, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, sqlite3.Error, ValueError, zlib.error) as exc:
         print(f"[SBS] {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

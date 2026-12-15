@@ -202,6 +202,10 @@ Ranges are 1-based and inclusive. `--find` is case-sensitive and literal, and ca
 
 You can disable local storage using `sbs compress --no-store` or `sbs run --no-store -- command`.
 
+Before showing or indexing an original, SBS checks the compressed stream, character count and saved SHA-256 digest.
+A mismatch stops the operation with an error. Oversized receipts skipped by a search are left unverified.
+These checks detect accidental corruption. Anyone who can replace both the data and its digest can defeat them.
+
 ### Protect evidence before reducing it
 
 In `auto` mode, output detected as source code, a diff or CSV passes through unchanged. A `git diff` only loses the hunks of generated files such as lockfiles. Use `sbs map`, `sbs symbol`, `sbs search` and `sbs read` to retrieve less source code in the first place. The explicit `--mode code`, `--mode diff` and `--mode csv` options remain available for deliberately lossy previews.
